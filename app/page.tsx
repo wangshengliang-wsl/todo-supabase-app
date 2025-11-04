@@ -9,8 +9,11 @@ import { User } from "@supabase/supabase-js";
 
 type Todo = {
   id: number;
+  user_id: string;
   text: string;
   completed: boolean;
+  created_at: string;
+  updated_at: string;
 };
 
 export default function Home() {
@@ -19,25 +22,54 @@ export default function Home() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
+  const supabase = createClient();
+
+  // 获取用户的 todos
+  const fetchTodos = async (userId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('todos')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setTodos(data || []);
+    } catch (error) {
+      console.error('获取 todos 失败:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const supabase = createClient();
-    
     // 获取当前用户
     supabase.auth.getUser().then(({ data: { user } }) => {
       setUser(user);
+      if (user) {
+        fetchTodos(user.id);
+      } else {
+        setIsLoading(false);
+      }
     });
 
     // 监听认证状态变化
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
+      if (session?.user) {
+        fetchTodos(session.user.id);
+      } else {
+        setTodos([]);
+        setIsLoading(false);
+      }
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  const addTodo = (e: React.FormEvent) => {
+  const addTodo = async (e: React.FormEvent) => {
     e.preventDefault();
     
     // 检查用户是否登录
@@ -47,19 +79,69 @@ export default function Home() {
     }
     
     if (newTodo.trim()) {
-      setTodos([...todos, { id: Date.now(), text: newTodo.trim(), completed: false }]);
-      setNewTodo("");
+      try {
+        const { data, error } = await supabase
+          .from('todos')
+          .insert([
+            { 
+              user_id: user.id, 
+              text: newTodo.trim(),
+              completed: false 
+            }
+          ])
+          .select()
+          .single();
+
+        if (error) throw error;
+        
+        // 添加到本地状态
+        if (data) {
+          setTodos([data, ...todos]);
+        }
+        setNewTodo("");
+      } catch (error) {
+        console.error('添加 todo 失败:', error);
+      }
     }
   };
 
-  const toggleTodo = (id: number) => {
-    setTodos(todos.map(todo => 
-      todo.id === id ? { ...todo, completed: !todo.completed } : todo
-    ));
+  const toggleTodo = async (id: number) => {
+    const todo = todos.find(t => t.id === id);
+    if (!todo) return;
+
+    try {
+      const { error } = await supabase
+        .from('todos')
+        .update({ completed: !todo.completed })
+        .eq('id', id)
+        .eq('user_id', user?.id); // 确保只更新当前用户的数据
+
+      if (error) throw error;
+
+      // 更新本地状态
+      setTodos(todos.map(t => 
+        t.id === id ? { ...t, completed: !t.completed } : t
+      ));
+    } catch (error) {
+      console.error('更新 todo 状态失败:', error);
+    }
   };
 
-  const deleteTodo = (id: number) => {
-    setTodos(todos.filter(todo => todo.id !== id));
+  const deleteTodo = async (id: number) => {
+    try {
+      const { error } = await supabase
+        .from('todos')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', user?.id); // 确保只删除当前用户的数据
+
+      if (error) throw error;
+
+      // 更新本地状态
+      setTodos(todos.filter(todo => todo.id !== id));
+    } catch (error) {
+      console.error('删除 todo 失败:', error);
+    }
   };
 
   const startEditing = (todo: Todo) => {
@@ -67,13 +149,26 @@ export default function Home() {
     setEditText(todo.text);
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (editText.trim() && editingId) {
-      setTodos(todos.map(todo =>
-        todo.id === editingId ? { ...todo, text: editText.trim() } : todo
-      ));
-      setEditingId(null);
-      setEditText("");
+      try {
+        const { error } = await supabase
+          .from('todos')
+          .update({ text: editText.trim() })
+          .eq('id', editingId)
+          .eq('user_id', user?.id); // 确保只更新当前用户的数据
+
+        if (error) throw error;
+
+        // 更新本地状态
+        setTodos(todos.map(todo =>
+          todo.id === editingId ? { ...todo, text: editText.trim() } : todo
+        ));
+        setEditingId(null);
+        setEditText("");
+      } catch (error) {
+        console.error('更新 todo 失败:', error);
+      }
     }
   };
 
@@ -186,9 +281,15 @@ export default function Home() {
             ))}
           </div>
 
-          {todos.length === 0 && (
+          {!isLoading && todos.length === 0 && (
             <div className="text-center text-white/70 mt-8">
               {user ? "开始计划点什么吧" : "登录后制定 Todo"}
+            </div>
+          )}
+          
+          {isLoading && (
+            <div className="text-center text-white/70 mt-8">
+              加载中...
             </div>
           )}
         </div>
