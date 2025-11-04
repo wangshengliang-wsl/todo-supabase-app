@@ -44,7 +44,7 @@ export function SignUpForm({
         email,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/protected`,
+          emailRedirectTo: `${window.location.origin}`,
         },
       });
       if (error) throw error;
@@ -58,58 +58,63 @@ export function SignUpForm({
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
-      <Card>
+      <Card className="bg-white/10 backdrop-blur-lg border-white/20">
         <CardHeader>
-          <CardTitle className="text-2xl">Sign up</CardTitle>
-          <CardDescription>Create a new account</CardDescription>
+          <CardTitle className="text-2xl text-white">注册</CardTitle>
+          <CardDescription className="text-white/70">创建新账户</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSignUp}>
             <div className="flex flex-col gap-6">
               <div className="grid gap-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email" className="text-white">邮箱</Label>
                 <Input
                   id="email"
                   type="email"
-                  placeholder="m@example.com"
+                  placeholder="请输入您的邮箱"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="bg-white/20 border-white/30 text-white placeholder:text-white/40 focus:ring-white/50"
                 />
               </div>
               <div className="grid gap-2">
                 <div className="flex items-center">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password" className="text-white">密码</Label>
                 </div>
                 <Input
                   id="password"
                   type="password"
+                  placeholder="请输入您的密码"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  className="bg-white/20 border-white/30 text-white placeholder:text-white/40 focus:ring-white/50"
                 />
               </div>
               <div className="grid gap-2">
                 <div className="flex items-center">
-                  <Label htmlFor="repeat-password">Repeat Password</Label>
+                  <Label htmlFor="repeat-password" className="text-white">确认密码</Label>
                 </div>
                 <Input
                   id="repeat-password"
                   type="password"
+                  placeholder="请确认您的密码"
                   required
                   value={repeatPassword}
                   onChange={(e) => setRepeatPassword(e.target.value)}
+                  className="bg-white/20 border-white/30 text-white placeholder:text-white/40 focus:ring-white/50"
                 />
               </div>
-              {error && <p className="text-sm text-red-500">{error}</p>}
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? "Creating an account..." : "Sign up"}
+              {error && <p className="text-sm text-red-300">{error}</p>}
+              <Button type="submit" className="w-full bg-white/20 hover:bg-white/30 text-white border-white/30" disabled={isLoading}>
+                {isLoading ? "创建账户中..." : "注册"}
               </Button>
             </div>
-            <div className="mt-4 text-center text-sm">
-              Already have an account?{" "}
-              <Link href="/auth/login" className="underline underline-offset-4">
-                Login
+            <div className="mt-4 text-center text-sm text-white/70">
+              已有账户？{" "}
+              <Link href="/auth/login" className="underline underline-offset-4 text-white hover:text-white/80">
+                登录
               </Link>
             </div>
           </form>
