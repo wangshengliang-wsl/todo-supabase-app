@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Check, Circle, Plus, Trash2, Pencil, X } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Check, Circle, Plus, Trash2, Pencil, X, Image as ImageIcon, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -12,6 +12,7 @@ type Todo = {
   user_id: string;
   text: string;
   completed: boolean;
+  image_url: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -23,6 +24,8 @@ export default function Home() {
   const [editText, setEditText] = useState("");
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [uploadingId, setUploadingId] = useState<number | null>(null);
+  const fileInputRefs = useRef<{ [key: number]: HTMLInputElement | null }>({});
   const router = useRouter();
   const supabase = createClient();
 
@@ -177,6 +180,109 @@ export default function Home() {
     setEditText("");
   };
 
+  // 上传图片到 Supabase Storage
+  const uploadImage = async (todoId: number, file: File) => {
+    if (!user) return;
+
+    try {
+      setUploadingId(todoId);
+
+      // 生成唯一文件名
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${Date.now()}.${fileExt}`;
+      const filePath = `${user.id}/${fileName}`;
+
+      // 上传文件到 my-todo bucket
+      const { error: uploadError } = await supabase.storage
+        .from('my-todo')
+        .upload(filePath, file, {
+          cacheControl: '3600',
+          upsert: false
+        });
+
+      if (uploadError) throw uploadError;
+
+      // 获取公共 URL
+      const { data: { publicUrl } } = supabase.storage
+        .from('my-todo')
+        .getPublicUrl(filePath);
+
+      // 更新数据库中的 image_url
+      const { error: updateError } = await supabase
+        .from('todos')
+        .update({ image_url: publicUrl })
+        .eq('id', todoId)
+        .eq('user_id', user.id);
+
+      if (updateError) throw updateError;
+
+      // 更新本地状态
+      setTodos(todos.map(todo =>
+        todo.id === todoId ? { ...todo, image_url: publicUrl } : todo
+      ));
+    } catch (error) {
+      console.error('上传图片失败:', error);
+      alert('上传图片失败，请重试');
+    } finally {
+      setUploadingId(null);
+    }
+  };
+
+  // 删除图片
+  const deleteImage = async (todoId: number, imageUrl: string) => {
+    if (!user) return;
+
+    try {
+      // 从 URL 中提取文件路径
+      const urlParts = imageUrl.split('/');
+      const filePath = `${user.id}/${urlParts[urlParts.length - 1]}`;
+
+      // 从 Storage 中删除文件
+      const { error: deleteError } = await supabase.storage
+        .from('my-todo')
+        .remove([filePath]);
+
+      if (deleteError) throw deleteError;
+
+      // 更新数据库，移除 image_url
+      const { error: updateError } = await supabase
+        .from('todos')
+        .update({ image_url: null })
+        .eq('id', todoId)
+        .eq('user_id', user.id);
+
+      if (updateError) throw updateError;
+
+      // 更新本地状态
+      setTodos(todos.map(todo =>
+        todo.id === todoId ? { ...todo, image_url: null } : todo
+      ));
+    } catch (error) {
+      console.error('删除图片失败:', error);
+      alert('删除图片失败，请重试');
+    }
+  };
+
+  // 处理文件选择
+  const handleFileChange = (todoId: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    // 验证文件类型
+    if (!file.type.startsWith('image/')) {
+      alert('请上传图片文件');
+      return;
+    }
+
+    // 验证文件大小（限制为 5MB）
+    if (file.size > 5 * 1024 * 1024) {
+      alert('图片大小不能超过 5MB');
+      return;
+    }
+
+    uploadImage(todoId, file);
+  };
+
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 sm:px-6 lg:px-8">
       <div className="w-full max-w-md">
@@ -208,73 +314,127 @@ export default function Home() {
               <div
                 key={todo.id}
                 className={cn(
-                  "group flex items-center gap-3 p-3 rounded-lg transition-all duration-300",
+                  "group p-3 rounded-lg transition-all duration-300",
                   "bg-white/10 hover:bg-white/20",
                   todo.completed && "opacity-75"
                 )}
               >
-                <button
-                  onClick={() => toggleTodo(todo.id)}
-                  className="text-white hover:scale-110 transition-transform duration-200"
-                >
-                  {todo.completed ? (
-                    <Check className="w-6 h-6" />
-                  ) : (
-                    <Circle className="w-6 h-6" />
-                  )}
-                </button>
-                
-                {editingId === todo.id ? (
-                  <div className="flex-1 flex gap-2">
-                    <input
-                      type="text"
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      className="flex-1 px-3 py-1 rounded bg-white/20 border border-white/30 text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-white/50"
-                      autoFocus
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') saveEdit();
-                        if (e.key === 'Escape') cancelEdit();
-                      }}
-                    />
-                    <button
-                      onClick={saveEdit}
-                      className="p-1 text-white hover:text-green-300 transition-colors"
-                    >
-                      <Check className="w-5 h-5" />
-                    </button>
-                    <button
-                      onClick={cancelEdit}
-                      className="p-1 text-white hover:text-red-300 transition-colors"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                ) : (
-                  <span
-                    className={cn(
-                      "flex-1 text-white transition-all duration-300",
-                      todo.completed && "line-through opacity-75"
-                    )}
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => toggleTodo(todo.id)}
+                    className="text-white hover:scale-110 transition-transform duration-200"
                   >
-                    {todo.text}
-                  </span>
-                )}
+                    {todo.completed ? (
+                      <Check className="w-6 h-6" />
+                    ) : (
+                      <Circle className="w-6 h-6" />
+                    )}
+                  </button>
+                  
+                  {editingId === todo.id ? (
+                    <div className="flex-1 flex gap-2">
+                      <input
+                        type="text"
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        className="flex-1 px-3 py-1 rounded bg-white/20 border border-white/30 text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-white/50"
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveEdit();
+                          if (e.key === 'Escape') cancelEdit();
+                        }}
+                      />
+                      <button
+                        onClick={saveEdit}
+                        className="p-1 text-white hover:text-green-300 transition-colors"
+                      >
+                        <Check className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={cancelEdit}
+                        className="p-1 text-white hover:text-red-300 transition-colors"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span
+                      className={cn(
+                        "flex-1 text-white transition-all duration-300",
+                        todo.completed && "line-through opacity-75"
+                      )}
+                    >
+                      {todo.text}
+                    </span>
+                  )}
+                  
+                  {editingId !== todo.id && (
+                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <button
+                        onClick={() => startEditing(todo)}
+                        className="p-1 text-white hover:text-blue-300 transition-colors"
+                        title="编辑"
+                      >
+                        <Pencil className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={() => deleteTodo(todo.id)}
+                        className="p-1 text-white hover:text-red-300 transition-colors"
+                        title="删除"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
                 
+                {/* 图片显示和上传区域 */}
                 {editingId !== todo.id && (
-                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                    <button
-                      onClick={() => startEditing(todo)}
-                      className="p-1 text-white hover:text-blue-300 transition-colors"
-                    >
-                      <Pencil className="w-5 h-5" />
-                    </button>
-                    <button
-                      onClick={() => deleteTodo(todo.id)}
-                      className="p-1 text-white hover:text-red-300 transition-colors"
-                    >
-                      <Trash2 className="w-5 h-5" />
-                    </button>
+                  <div className="mt-2">
+                    {todo.image_url ? (
+                      <div className="relative group/image">
+                        <img 
+                          src={todo.image_url} 
+                          alt="Todo 附件"
+                          className="rounded-lg max-h-48 w-full object-cover"
+                        />
+                        <button
+                          onClick={() => deleteImage(todo.id, todo.image_url!)}
+                          className="absolute top-2 right-2 p-1.5 bg-red-500/80 hover:bg-red-600 rounded-full text-white opacity-0 group-hover/image:opacity-100 transition-opacity"
+                          title="删除图片"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <input
+                          ref={(el) => { fileInputRefs.current[todo.id] = el; }}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleFileChange(todo.id, e)}
+                        />
+                        <button
+                          onClick={() => fileInputRefs.current[todo.id]?.click()}
+                          disabled={uploadingId === todo.id}
+                          className="flex items-center gap-2 px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 transition-colors text-white/70 text-sm disabled:opacity-50"
+                          title="上传图片"
+                        >
+                          {uploadingId === todo.id ? (
+                            <>
+                              <Upload className="w-4 h-4 animate-pulse" />
+                              上传中...
+                            </>
+                          ) : (
+                            <>
+                              <ImageIcon className="w-4 h-4" />
+                              添加图片
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

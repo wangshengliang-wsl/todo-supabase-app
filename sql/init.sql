@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS public.todos (
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   completed BOOLEAN DEFAULT FALSE,
+  image_url TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -76,3 +77,8 @@ CREATE TRIGGER set_updated_at
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON public.todos TO authenticated;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+
+-- ================================
+-- 如果表已存在，添加 image_url 列（可选）
+-- ================================
+-- ALTER TABLE public.todos ADD COLUMN IF NOT EXISTS image_url TEXT;
