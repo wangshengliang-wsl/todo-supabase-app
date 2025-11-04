@@ -72,6 +72,60 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, []);
 
+  // Realtime 订阅 - 监听 todos 表的变化
+  useEffect(() => {
+    if (!user) return;
+
+    // 订阅 todos 表的实时变化
+    const channel = supabase
+      .channel('todos_changes')
+      .on(
+        'postgres_changes',
+        {
+          event: '*', // 监听所有事件：INSERT, UPDATE, DELETE
+          schema: 'public',
+          table: 'todos',
+          filter: `user_id=eq.${user.id}` // 只监听当前用户的数据
+        },
+        (payload) => {
+          console.log('Realtime 事件:', payload);
+          
+          if (payload.eventType === 'INSERT') {
+            // 新增 todo
+            const newTodo = payload.new as Todo;
+            setTodos((prevTodos) => {
+              // 检查是否已存在，避免重复添加
+              const exists = prevTodos.some(t => t.id === newTodo.id);
+              if (exists) return prevTodos;
+              return [newTodo, ...prevTodos];
+            });
+          } else if (payload.eventType === 'UPDATE') {
+            // 更新 todo
+            const updatedTodo = payload.new as Todo;
+            setTodos((prevTodos) =>
+              prevTodos.map(todo =>
+                todo.id === updatedTodo.id ? updatedTodo : todo
+              )
+            );
+          } else if (payload.eventType === 'DELETE') {
+            // 删除 todo
+            const deletedTodo = payload.old as Todo;
+            setTodos((prevTodos) =>
+              prevTodos.filter(todo => todo.id !== deletedTodo.id)
+            );
+          }
+        }
+      )
+      .subscribe((status) => {
+        console.log('Realtime 订阅状态:', status);
+      });
+
+    // 清理订阅
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user]);
+
   const addTodo = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -83,7 +137,7 @@ export default function Home() {
     
     if (newTodo.trim()) {
       try {
-        const { data, error } = await supabase
+        const { error } = await supabase
           .from('todos')
           .insert([
             { 
@@ -91,16 +145,11 @@ export default function Home() {
               text: newTodo.trim(),
               completed: false 
             }
-          ])
-          .select()
-          .single();
+          ]);
 
         if (error) throw error;
         
-        // 添加到本地状态
-        if (data) {
-          setTodos([data, ...todos]);
-        }
+        // Realtime 会自动更新本地状态，不需要手动添加
         setNewTodo("");
       } catch (error) {
         console.error('添加 todo 失败:', error);
@@ -112,6 +161,11 @@ export default function Home() {
     const todo = todos.find(t => t.id === id);
     if (!todo) return;
 
+    // 先乐观更新本地状态，提升用户体验
+    setTodos(todos.map(t => 
+      t.id === id ? { ...t, completed: !t.completed } : t
+    ));
+
     try {
       const { error } = await supabase
         .from('todos')
@@ -120,17 +174,22 @@ export default function Home() {
         .eq('user_id', user?.id); // 确保只更新当前用户的数据
 
       if (error) throw error;
-
-      // 更新本地状态
-      setTodos(todos.map(t => 
-        t.id === id ? { ...t, completed: !t.completed } : t
-      ));
+      
+      // Realtime 会自动同步到其他设备
     } catch (error) {
       console.error('更新 todo 状态失败:', error);
+      // 如果失败，回滚本地状态
+      setTodos(todos.map(t => 
+        t.id === id ? { ...t, completed: todo.completed } : t
+      ));
     }
   };
 
   const deleteTodo = async (id: number) => {
+    // 先乐观删除本地状态
+    const deletedTodo = todos.find(t => t.id === id);
+    setTodos(todos.filter(todo => todo.id !== id));
+
     try {
       const { error } = await supabase
         .from('todos')
@@ -140,10 +199,13 @@ export default function Home() {
 
       if (error) throw error;
 
-      // 更新本地状态
-      setTodos(todos.filter(todo => todo.id !== id));
+      // Realtime 会自动同步到其他设备
     } catch (error) {
       console.error('删除 todo 失败:', error);
+      // 如果失败，恢复本地状态
+      if (deletedTodo) {
+        setTodos([...todos, deletedTodo]);
+      }
     }
   };
 
@@ -154,6 +216,15 @@ export default function Home() {
 
   const saveEdit = async () => {
     if (editText.trim() && editingId) {
+      const oldText = todos.find(t => t.id === editingId)?.text;
+      
+      // 先乐观更新本地状态
+      setTodos(todos.map(todo =>
+        todo.id === editingId ? { ...todo, text: editText.trim() } : todo
+      ));
+      setEditingId(null);
+      setEditText("");
+
       try {
         const { error } = await supabase
           .from('todos')
@@ -163,14 +234,15 @@ export default function Home() {
 
         if (error) throw error;
 
-        // 更新本地状态
-        setTodos(todos.map(todo =>
-          todo.id === editingId ? { ...todo, text: editText.trim() } : todo
-        ));
-        setEditingId(null);
-        setEditText("");
+        // Realtime 会自动同步到其他设备
       } catch (error) {
         console.error('更新 todo 失败:', error);
+        // 如果失败，回滚本地状态
+        if (oldText && editingId) {
+          setTodos(todos.map(todo =>
+            todo.id === editingId ? { ...todo, text: oldText } : todo
+          ));
+        }
       }
     }
   };
@@ -216,7 +288,8 @@ export default function Home() {
 
       if (updateError) throw updateError;
 
-      // 更新本地状态
+      // Realtime 会自动同步更新
+      // 但为了即时反馈，也更新本地状态
       setTodos(todos.map(todo =>
         todo.id === todoId ? { ...todo, image_url: publicUrl } : todo
       ));
@@ -253,7 +326,8 @@ export default function Home() {
 
       if (updateError) throw updateError;
 
-      // 更新本地状态
+      // Realtime 会自动同步更新
+      // 但为了即时反馈，也更新本地状态
       setTodos(todos.map(todo =>
         todo.id === todoId ? { ...todo, image_url: null } : todo
       ));
